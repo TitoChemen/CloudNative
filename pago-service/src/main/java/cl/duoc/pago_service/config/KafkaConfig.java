@@ -59,12 +59,22 @@ public class KafkaConfig {
 
     @Bean
     public NewTopic pedidosDltTopic() {
-        return TopicBuilder.name("pedidos.eventos.DLT").partitions(3).replicas(2).build();
+        return TopicBuilder.name("pedidos.eventos.DLT")
+                .partitions(3)
+                .replicas(2)
+                .config("retention.ms", "1209600000")
+                .config("cleanup.policy", "delete")
+                .build();
     }
 
     @Bean
     public NewTopic auditoriaDltTopic() {
-        return TopicBuilder.name("auditoria.actividad.DLT").partitions(3).replicas(2).build();
+        return TopicBuilder.name("auditoria.actividad.DLT")
+                .partitions(3)
+                .replicas(2)
+                .config("retention.ms", "1209600000")
+                .config("cleanup.policy", "delete")
+                .build();
     }
 
     @Bean
@@ -74,7 +84,14 @@ public class KafkaConfig {
         config.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, JsonSerializer.class);
         config.put(ProducerConfig.ACKS_CONFIG, "all");
-        config.put(JsonSerializer.ADD_TYPE_INFO_HEADERS, false);
+        config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        config.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120000);
+        config.put(ProducerConfig.RECONNECT_BACKOFF_MS_CONFIG, 1000);
+        config.put(ProducerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, 10000);
+        config.put(ProducerConfig.RETRY_BACKOFF_MS_CONFIG, 1000);
+        config.put(JsonSerializer.ADD_TYPE_INFO_HEADERS, true);
+        config.put(JsonSerializer.TYPE_MAPPINGS,
+                "pedidoEvento:cl.duoc.pago_service.dto.PedidoEventoDTO");
         return new DefaultKafkaProducerFactory<>(config);
     }
 
@@ -89,9 +106,16 @@ public class KafkaConfig {
         config.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         config.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class);
         config.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, JsonDeserializer.class);
+        config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+        config.put(ConsumerConfig.RECONNECT_BACKOFF_MS_CONFIG, 1000);
+        config.put(ConsumerConfig.RECONNECT_BACKOFF_MAX_MS_CONFIG, 10000);
+        config.put(ConsumerConfig.RETRY_BACKOFF_MS_CONFIG, 1000);
+        config.put(ConsumerConfig.DEFAULT_API_TIMEOUT_MS_CONFIG, 60000);
         config.put(JsonDeserializer.TRUSTED_PACKAGES, "*");
-        config.put(JsonDeserializer.USE_TYPE_INFO_HEADERS, false);
-        return new DefaultKafkaConsumerFactory<>(config, new StringDeserializer(), new JsonDeserializer<>(Object.class, false));
+        config.put(JsonDeserializer.USE_TYPE_INFO_HEADERS, true);
+        config.put(JsonDeserializer.TYPE_MAPPINGS,
+                "pedidoEvento:cl.duoc.pago_service.dto.PedidoEventoDTO");
+        return new DefaultKafkaConsumerFactory<>(config, new StringDeserializer(), new JsonDeserializer<>(Object.class, true));
     }
 
     @Bean

@@ -44,23 +44,24 @@ public class AnaliticaStreamsConfig {
         Map<String, KStream<String, String>> ramas = pedidosStream
                 .filter((key, value) -> value != null && !value.isBlank())
                 .split(Named.as("pedidos-"))
-                .branch((key, value) -> value.contains("APROBADO") || value.contains("DESPACHADO"),
+                .branch((key, value) -> esTipoExitoso(extraerTipoEvento(value)),
                         Branched.as("exitosos"))
-                .branch((key, value) -> value.contains("RECHAZADO") || value.contains("ERROR"),
+                .branch((key, value) -> esTipoFallido(extraerTipoEvento(value)),
                         Branched.as("fallidos"))
                 .defaultBranch(Branched.as("otros"));
 
         KStream<String, Double> montosAprobadosStream = ramas.get("pedidos-exitosos")
-                .map((key, json) -> {
+                .flatMap((key, json) -> {
                     double monto = extraerMonto(json);
-                    String tipo = extraerCampo(json, "tipoEvento", extraerCampo(json, "evento", "PAGO_APROBADO"));
+                    String tipo = extraerTipoEvento(json);
+                    registrarEventoReciente("pedidos.eventos", tipo, key, monto);
 
-                    if (tipo.contains("APROBADO")) {
+                    if (tipo.toUpperCase().contains("APROBADO")) {
                         pagosAprobados.incrementAndGet();
                         montoTotalVentas.add(monto);
+                        return List.of(KeyValue.pair("APROBADO", monto));
                     }
-                    registrarEventoReciente("pedidos.eventos", tipo, key, monto);
-                    return KeyValue.pair("APROBADO", monto);
+                    return Collections.emptyList();
                 });
 
         montosAprobadosStream
@@ -80,7 +81,7 @@ public class AnaliticaStreamsConfig {
 
         ramas.get("pedidos-fallidos")
                 .map((key, json) -> {
-                    String tipo = extraerCampo(json, "tipoEvento", extraerCampo(json, "evento", "PAGO_RECHAZADO"));
+                    String tipo = extraerTipoEvento(json);
                     pagosRechazados.incrementAndGet();
                     registrarEventoReciente("pedidos.eventos", tipo, key, 0.0);
                     return KeyValue.pair("RECHAZADO", 1L);
@@ -104,6 +105,20 @@ public class AnaliticaStreamsConfig {
                 });
 
         return pedidosStream;
+    }
+
+    private String extraerTipoEvento(String json) {
+        return extraerCampo(json, "tipoEvento", extraerCampo(json, "evento", "DESCONOCIDO"));
+    }
+
+    private boolean esTipoExitoso(String tipo) {
+        String upper = tipo.toUpperCase();
+        return upper.contains("APROBADO") || upper.contains("DESPACHADO");
+    }
+
+    private boolean esTipoFallido(String tipo) {
+        String upper = tipo.toUpperCase();
+        return upper.contains("RECHAZADO") || upper.contains("ERROR");
     }
 
     private JsonNode parsearJson(String json) throws Exception {
@@ -147,9 +162,11 @@ public class AnaliticaStreamsConfig {
                 "monto", monto != null ? monto : 0.0,
                 "procesadoEn", Instant.now().toString()
         );
-        ultimosEventos.add(0, registro);
-        if (ultimosEventos.size() > 15) {
-            ultimosEventos.remove(ultimosEventos.size() - 1);
+        synchronized (ultimosEventos) {
+            ultimosEventos.add(0, registro);
+            if (ultimosEventos.size() > 15) {
+                ultimosEventos.remove(ultimosEventos.size() - 1);
+            }
         }
     }
 }

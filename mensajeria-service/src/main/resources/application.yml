@@ -8,6 +8,30 @@ spring:
     exclude:
       - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
       - org.springframework.boot.autoconfigure.orm.jpa.HibernateJpaAutoConfiguration
+  kafka:
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:kafka:29092,kafka-2:29093}
+    streams:
+      replication-factor: ${SPRING_KAFKA_STREAMS_REPLICATION_FACTOR:2}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 120000
+        reconnect.backoff.ms: 1000
+        reconnect.backoff.max.ms: 10000
+        retry.backoff.ms: 1000
+        spring.json.add.type.headers: true
+        spring.json.type.mapping: "pedidoEvento:cl.duoc.mensajeria_service.dto.PedidoEventoDTO,auditoriaEvento:cl.duoc.mensajeria_service.dto.AuditoriaEventoDTO"
+    consumer:
+      auto-offset-reset: earliest
+      properties:
+        reconnect.backoff.ms: 1000
+        reconnect.backoff.max.ms: 10000
+        retry.backoff.ms: 1000
+        default.api.timeout.ms: 60000
+        spring.json.trusted.packages: "*"
+        spring.json.use.type.headers: true
+        spring.json.type.mapping: "pedidoEvento:cl.duoc.mensajeria_service.dto.PedidoEventoDTO,auditoriaEvento:cl.duoc.mensajeria_service.dto.AuditoriaEventoDTO"
   rabbitmq:
     addresses: ${SPRING_RABBITMQ_ADDRESSES:localhost:5672}
     username: ${SPRING_RABBITMQ_USERNAME:guest}
@@ -19,6 +43,10 @@ spring:
         # Un fallo nunca vuelve a la cola principal: se envía a la DLQ
         default-requeue-rejected: false
         prefetch: 1
+
+kafka:
+  email:
+    enabled: ${KAFKA_EMAIL_ENABLED:false}
 
 rabbitmq:
   retry:

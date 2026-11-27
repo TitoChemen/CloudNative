@@ -1,9 +1,12 @@
 package cl.duoc.mensajeria_service.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.List;
 
+@JsonIgnoreProperties(ignoreUnknown = true)
 public class PedidoEventoDTO implements Serializable {
 
     private static final long serialVersionUID = 1L;
@@ -31,6 +34,7 @@ public class PedidoEventoDTO implements Serializable {
     public PayloadPedido getPayload() { return payload; }
     public void setPayload(PayloadPedido payload) { this.payload = payload; }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class PayloadPedido implements Serializable {
         private Long pedidoId;
         private Long usuarioId;
@@ -60,6 +64,7 @@ public class PedidoEventoDTO implements Serializable {
         public void setItems(List<ItemPedido> items) { this.items = items; }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public static class ItemPedido implements Serializable {
         private Long productoId;
         private String nombre;
