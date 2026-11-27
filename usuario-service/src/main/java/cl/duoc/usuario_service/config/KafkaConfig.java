@@ -26,7 +26,7 @@ import java.util.Map;
 @EnableKafka
 public class KafkaConfig {
 
-    @Value("${spring.kafka.bootstrap-servers:kafka:29092}")
+    @Value("${spring.kafka.bootstrap-servers:kafka:29092,kafka-2:29093,kafka-3:29094}")
     private String bootstrapServers;
 
     @Bean

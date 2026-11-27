@@ -27,7 +27,7 @@ import java.util.Map;
 @EnableKafka
 public class KafkaConfig {
 
-    @Value("${spring.kafka.bootstrap-servers:kafka:29092}")
+    @Value("${spring.kafka.bootstrap-servers:kafka:29092,kafka-2:29093,kafka-3:29094}")
     private String bootstrapServers;
 
     @Bean
@@ -41,7 +41,8 @@ public class KafkaConfig {
     public NewTopic pedidosTopic() {
         return TopicBuilder.name("pedidos.eventos")
                 .partitions(3)
-                .replicas(2)
+                .replicas(3)
+                .config("min.insync.replicas", "2")
                 .config("retention.ms", "604800000")
                 .config("cleanup.policy", "delete")
                 .build();
@@ -51,9 +52,10 @@ public class KafkaConfig {
     public NewTopic auditoriaTopic() {
         return TopicBuilder.name("auditoria.actividad")
                 .partitions(3)
-                .replicas(2)
+                .replicas(3)
+                .config("min.insync.replicas", "2")
                 .config("retention.ms", "2592000000")
-                .config("cleanup.policy", "compact")
+                .config("cleanup.policy", "compact,delete")
                 .build();
     }
 
@@ -61,7 +63,8 @@ public class KafkaConfig {
     public NewTopic pedidosDltTopic() {
         return TopicBuilder.name("pedidos.eventos.DLT")
                 .partitions(3)
-                .replicas(2)
+                .replicas(3)
+                .config("min.insync.replicas", "2")
                 .config("retention.ms", "1209600000")
                 .config("cleanup.policy", "delete")
                 .build();
@@ -71,7 +74,8 @@ public class KafkaConfig {
     public NewTopic auditoriaDltTopic() {
         return TopicBuilder.name("auditoria.actividad.DLT")
                 .partitions(3)
-                .replicas(2)
+                .replicas(3)
+                .config("min.insync.replicas", "2")
                 .config("retention.ms", "1209600000")
                 .config("cleanup.policy", "delete")
                 .build();

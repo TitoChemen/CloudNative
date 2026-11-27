@@ -8,9 +8,9 @@ Plataforma de microservicios Cloud Native desplegada en **AWS EC2** mediante **D
 
 En Pedidos360, **Apache Kafka complementa a RabbitMQ sin reemplazarlo**:
 
-* **RabbitMQ (Clúster de 2 nodos):** Gestiona flujos de mensajería punto a punto / comandos transaccionales (notificaciones por correo en `mensajeria-service`) utilizando exchanges `direct` y `topic`, confirmación manual (`ACK/NACK`), reintentos con *backoff* y colas de cartas muertas (**DLQ**).
-* **Apache Kafka (Clúster de 2 brokers + Zookeeper):** Actúa como bus de eventos inmutables persistido en disco para desacoplar microservicios, habilitar el reprocesamiento histórico (*replay*) y ejecutar analítica en tiempo real mediante **Kafka Streams**.
-* **Seguridad (OAuth 2.0 / OIDC):** El frontend autentica contra **Microsoft Entra ID** y obtiene un **JWT**, el cual es validado por el **API Gateway** y los *Resource Servers* antes de autorizar cualquier petición a los microservicios o a la API de administración de Kafka.
+- **RabbitMQ (Clúster de 2 nodos):** Gestiona flujos de mensajería punto a punto / comandos transaccionales (notificaciones por correo en `mensajeria-service`) utilizando exchanges `direct` y `topic`, confirmación manual (`ACK/NACK`), reintentos con *backoff* y colas de cartas muertas (**DLQ**).
+- **Apache Kafka (Clúster de 3 brokers + Zookeeper):** Actúa como bus de eventos inmutables persistido en disco con alta disponibilidad (`RF=3`, `min.insync.replicas=2`) para desacoplar microservicios, habilitar el reprocesamiento histórico (*replay*) y ejecutar analítica en tiempo real mediante **Kafka Streams**.
+- **Seguridad (OAuth 2.0 / OIDC):** El frontend autentica contra **Microsoft Entra ID** y obtiene un **JWT**, el cual es validado por el **API Gateway** y los *Resource Servers* antes de autorizar cualquier petición a los microservicios o a la API de administración de Kafka.
 
 ### Microservicios participantes en Kafka
 
@@ -29,32 +29,32 @@ En Pedidos360, **Apache Kafka complementa a RabbitMQ sin reemplazarlo**:
 1. El cliente realiza un pago a través del Gateway hacia **`pago-service`**.
 2. `pago-service` publica un evento `PedidoEventoDTO` (`PAGO_APROBADO` o `PAGO_RECHAZADO`) en el tópico **`pedidos.eventos`** usando `KafkaProducerService` con callback `CompletableFuture.whenComplete(...)` que confirma el tópico, partición y offset asignados.
 3. Tres grupos de consumidores independientes reaccionan en paralelo sin competir entre sí:
-   * **`producto-group` (`producto-service`):** Filtra `PAGO_APROBADO`, verifica idempotencia por `eventoId` y descuenta el stock en MySQL dentro de una transacción (`PedidoStockService`).
-   * **`mensajeria-group` (`mensajeria-service`):** Registra alertas en caso de pagos rechazados/fallidos y gestiona el envío opcional de correo vía `EmailService`.
-   * **`mensajeria-streams-analitica` (Kafka Streams):** Ramifica eventos exitosos y fallidos, calcula ventas acumuladas en ventanas de 5 minutos (`ventas-ventana-5m-store`) y conteo de rechazos (`conteo-rechazados-store`) para el dashboard en vivo.
+   - **`producto-group` (`producto-service`):** Filtra `PAGO_APROBADO`, verifica idempotencia por `eventoId` y descuenta el stock en MySQL dentro de una transacción (`PedidoStockService`).
+   - **`mensajeria-group` (`mensajeria-service`):** Registra alertas en caso de pagos rechazados/fallidos y gestiona el envío opcional de correo vía `EmailService`.
+   - **`mensajeria-streams-analitica` (Kafka Streams):** Ramifica eventos exitosos y fallidos, calcula ventas acumuladas en ventanas de 5 minutos (`ventas-ventana-5m-store`) y conteo de rechazos (`conteo-rechazados-store`) para el dashboard en vivo.
 
 ### Caso de Uso 2: Auditoría Centralizada de Actividad de Usuarios
-1. Al registrarse o autenticarse un usuario en **`usuario-service`**, se emite un evento `AuditoriaEventoDTO` en el tópico **`auditoria.actividad`** con política de retención compactada (`compact`).
+1. Al registrarse o autenticarse un usuario en **`usuario-service`**, se emite un evento `AuditoriaEventoDTO` en el tópico **`auditoria.actividad`** con política de retención compactada y por tiempo (`compact,delete`).
 2. Los grupos **`auditoria-group`** (`usuario-service`) y **`mensajeria-auditoria-group`** (`mensajeria-service`) consumen el flujo de manera independiente para trazabilidad operativa, mientras **Kafka Streams** actualiza el contador de eventos de auditoría en tiempo real.
 
 ---
 
 ## 3. Tópicos, Particiones, Replicación y Retención
 
-El clúster cuenta con **2 brokers** (`kafka:29092`, `kafka-2:29093`), **Factor de Replicación = 2** (`Isr: 1,2`) y **3 particiones** por tópico para soportar hasta 3 instancias consumidoras en paralelo por grupo sin pérdida de datos ante la caída de un broker.
+El clúster cuenta con **3 brokers** (`kafka:29092`, `kafka-2:29093`, `kafka-3:29094`), **Factor de Replicación = 3** (`Isr: 1,2,3`), **`min.insync.replicas = 2`** y **3 particiones** por tópico para soportar hasta 3 instancias consumidoras en paralelo por grupo sin pérdida de datos ni interrupción del servicio ante la caída de un broker.
 
-| Tópico | Particiones | Réplicas (RF) | `retention.ms` | Equivalente | `cleanup.policy` | Uso |
-| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **`pedidos.eventos`** | 3 | 2 | `604800000` | 7 días | `delete` | Eventos de pagos y pedidos (`PAGO_APROBADO`, `PAGO_RECHAZADO`, etc.) |
-| **`pedidos.eventos.DLT`** | 3 | 2 | `1209600000` | 14 días | `delete` | Dead Letter Topic para fallos no recuperables o reintentos agotados de `pedidos.eventos` |
-| **`auditoria.actividad`** | 3 | 2 | `2592000000` | 30 días | `compact` | Registro histórico y trazabilidad de acciones de usuarios |
-| **`auditoria.actividad.DLT`** | 3 | 2 | `1209600000` | 14 días | `delete` | Dead Letter Topic para mensajes fallidos de `auditoria.actividad` |
+| Tópico | Particiones | Réplicas (RF) | `min.insync.replicas` | `retention.ms` | Equivalente | `cleanup.policy` | Uso |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **`pedidos.eventos`** | 3 | 3 | 2 | `604800000` | 7 días | `delete` | Eventos de pagos y pedidos (`PAGO_APROBADO`, `PAGO_RECHAZADO`, etc.) |
+| **`pedidos.eventos.DLT`** | 3 | 3 | 2 | `1209600000` | 14 días | `delete` | Dead Letter Topic para fallos no recuperables o reintentos agotados de `pedidos.eventos` |
+| **`auditoria.actividad`** | 3 | 3 | 2 | `2592000000` | 30 días | `compact,delete` | Registro histórico y trazabilidad de acciones de usuarios |
+| **`auditoria.actividad.DLT`** | 3 | 3 | 2 | `1209600000` | 14 días | `delete` | Dead Letter Topic para mensajes fallidos de `auditoria.actividad` |
 
 ### Resiliencia y Manejo de Errores (Spring Kafka)
-* **Productores:** `acks=all`, `enable.idempotence=true`, `delivery.timeout.ms=120000`, `reconnect.backoff.ms=1000`, `reconnect.backoff.max.ms=10000`, `retry.backoff.ms=1000`.
-* **Consumidores:** `auto.offset.reset=earliest`, `reconnect.backoff.ms=1000`, `reconnect.backoff.max.ms=10000`, `retry.backoff.ms=1000`, `default.api.timeout.ms=60000` y `ErrorHandlingDeserializer`.
-* **Desacoplamiento de DTOs por Headers:** Los productores envían el identificador lógico en el header `__TypeId__` (`ADD_TYPE_INFO_HEADERS=true`) y los consumidores resuelven su clase local mediante `TYPE_MAPPINGS` (`pedidoEvento` y `auditoriaEvento`).
-* **Recuperación ante fallos:** Todos los consumidores configuran `DefaultErrorHandler` con `ExponentialBackOff` (intervalo inicial `1000 ms`, multiplicador `2.0`, tope `4000 ms`) y `DeadLetterPublishingRecoverer` hacia `<topico>.DLT`, evitando que un mensaje corrupto bloquee la partición.
+- **Productores:** `acks=all`, `enable.idempotence=true`, `delivery.timeout.ms=120000`, `reconnect.backoff.ms=1000`, `reconnect.backoff.max.ms=10000`, `retry.backoff.ms=1000`.
+- **Consumidores:** `auto.offset.reset=earliest`, `reconnect.backoff.ms=1000`, `reconnect.backoff.max.ms=10000`, `retry.backoff.ms=1000`, `default.api.timeout.ms=60000` y `ErrorHandlingDeserializer`.
+- **Desacoplamiento de DTOs por Headers:** Los productores envían el identificador lógico en el header `__TypeId__` (`ADD_TYPE_INFO_HEADERS=true`) y los consumidores resuelven su clase local mediante `TYPE_MAPPINGS` (`pedidoEvento` y `auditoriaEvento`).
+- **Recuperación ante fallos:** Todos los consumidores configuran `DefaultErrorHandler` con `ExponentialBackOff` (intervalo inicial `1000 ms`, multiplicador `2.0`, tope `4000 ms`) y `DeadLetterPublishingRecoverer` hacia `<topico>.DLT`, evitando que un mensaje corrupto bloquee la partición.
 
 ---
 
@@ -108,23 +108,21 @@ Crea un archivo `.env` en la raíz del proyecto junto a `docker-compose.yml` con
 ```env
 # Base de Datos MySQL
 MYSQL_ROOT_PASSWORD=tu_password_segura
-SPRING_DATASOURCE_USERNAME=root
-SPRING_DATASOURCE_PASSWORD=tu_password_segura
 
 # Clúster RabbitMQ
-SPRING_RABBITMQ_ADDRESSES=rabbitmq-1:5672,rabbitmq-2:5672
-SPRING_RABBITMQ_USERNAME=guest
-SPRING_RABBITMQ_PASSWORD=guest
+RABBITMQ_ERLANG_COOKIE=SECRET_COOKIE_RABBITMQ_CLUSTER
+RABBITMQ_DEFAULT_USER=guest
+RABBITMQ_DEFAULT_PASS=guest
 
-# Clúster Apache Kafka
-SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092,kafka-2:29093
-SPRING_KAFKA_STREAMS_REPLICATION_FACTOR=2
+# Clúster Apache Kafka (3 Brokers)
+SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092,kafka-2:29093,kafka-3:29094
+SPRING_KAFKA_STREAMS_REPLICATION_FACTOR=3
 
-# Correo SMTP (mensajeria-service)
-SPRING_MAIL_HOST=smtp.gmail.com
-SPRING_MAIL_PORT=587
-SPRING_MAIL_USERNAME=tu_correo@gmail.com
-SPRING_MAIL_PASSWORD=tu_app_password
+# Correo SMTP (usuario-service y mensajeria-service)
+USUARIO_MAIL_USERNAME=tu_correo@gmail.com
+USUARIO_MAIL_PASSWORD=tu_app_password
+MENSAJERIA_MAIL_USERNAME=tu_correo@gmail.com
+MENSAJERIA_MAIL_PASSWORD=tu_app_password
 KAFKA_EMAIL_ENABLED=false
 RABBITMQ_DLQ_LISTENERS_ENABLED=false
 ```
@@ -140,33 +138,33 @@ docker ps
 ```
 
 ### 5.3. Accesos a consolas y herramientas visuales
-* **Frontend / API Gateway:** `https://13.216.15.96/`
-* **Kafka UI (inspección visual de brokers, tópicos, ISR, mensajes y lag):** `http://13.216.15.96:8080`
-* **RabbitMQ Management (clúster de 2 nodos, exchanges y DLQ):** `http://13.216.15.96:15672`
+- **Frontend / API Gateway:** `https://13.216.15.96/`
+- **Kafka UI (inspección visual de los 3 brokers, tópicos, ISR, mensajes y lag):** `http://13.216.15.96:8080`
+- **RabbitMQ Management (clúster de 2 nodos, exchanges y DLQ):** `http://13.216.15.96:15672`
 
 ---
 
 ## 6. Administración y Monitoreo por CLI (Kafka)
 
-Los comandos siguientes se ejecutan directamente sobre el contenedor `kafka` conectado al clúster (`kafka:29092`):
+Los comandos siguientes se ejecutan directamente sobre el contenedor `kafka` conectado al clúster de 3 brokers (`kafka:29092,kafka-2:29093,kafka-3:29094`):
 
 ### 6.1. Listar y describir tópicos (particiones, réplicas e ISR)
 
 ```bash
 # Listar todos los tópicos del clúster
 docker exec -it kafka kafka-topics \
-  --bootstrap-server kafka:29092 \
+  --bootstrap-server kafka:29092,kafka-2:29093,kafka-3:29094 \
   --list
 
-# Describir los 4 tópicos principales (verificar PartitionCount, ReplicationFactor e Isr: 1,2)
+# Describir los 4 tópicos principales (verificar PartitionCount: 3, ReplicationFactor: 3 e Isr: 1,2,3)
 docker exec -it kafka kafka-topics \
-  --bootstrap-server kafka:29092 \
+  --bootstrap-server kafka:29092,kafka-2:29093,kafka-3:29094 \
   --describe \
   --topic pedidos.eventos,pedidos.eventos.DLT,auditoria.actividad,auditoria.actividad.DLT
 
-# Verificar políticas de retención y limpieza (retention.ms y cleanup.policy)
+# Verificar políticas de retención, limpieza e ISR mínimo (retention.ms, cleanup.policy, min.insync.replicas)
 docker exec -it kafka kafka-configs \
-  --bootstrap-server kafka:29092 \
+  --bootstrap-server kafka:29092,kafka-2:29093,kafka-3:29094 \
   --entity-type topics \
   --describe
 ```
@@ -176,7 +174,7 @@ docker exec -it kafka kafka-configs \
 ```bash
 # Listar todos los Consumer Groups activos
 docker exec -it kafka kafka-consumer-groups \
-  --bootstrap-server kafka:29092 \
+  --bootstrap-server kafka:29092,kafka-2:29093,kafka-3:29094 \
   --list
 
 # Revisar CURRENT-OFFSET, LOG-END-OFFSET y LAG por grupo
@@ -192,7 +190,7 @@ docker exec -it kafka kafka-consumer-groups --bootstrap-server kafka:29092 --des
 ```bash
 # Leer eventos de pedidos.eventos mostrando headers (__TypeId__) y clave
 docker exec -it kafka kafka-console-consumer \
-  --bootstrap-server kafka:29092 \
+  --bootstrap-server kafka:29092,kafka-2:29093,kafka-3:29094 \
   --topic pedidos.eventos \
   --from-beginning \
   --property print.key=true \
@@ -200,9 +198,25 @@ docker exec -it kafka kafka-console-consumer \
 
 # Verificar mensajes en la Dead Letter Topic
 docker exec -it kafka kafka-console-consumer \
-  --bootstrap-server kafka:29092 \
+  --bootstrap-server kafka:29092,kafka-2:29093,kafka-3:29094 \
   --topic pedidos.eventos.DLT \
   --from-beginning
+```
+
+### 6.4. Prueba de Alta Disponibilidad (Tolerancia a fallos con RF=3 e ISR=2)
+
+```bash
+# 1. Simular caída del broker 3
+docker stop kafka-3
+
+# 2. Verificar que las particiones siguen operando con Isr: 1,2 (cumpliendo min.insync.replicas=2)
+docker exec -it kafka kafka-topics \
+  --bootstrap-server kafka:29092,kafka-2:29093 \
+  --describe \
+  --topic pedidos.eventos
+
+# 3. Levantar nuevamente el broker 3 y verificar la resincronización automática (Isr: 1,2,3)
+docker start kafka-3
 ```
 
 ---
@@ -227,10 +241,10 @@ curl -k -i -H "Authorization: Bearer $TOKEN" "$GATEWAY_URL/api/v1/kafka/topics"
 ### 7.2. Operaciones sobre Tópicos (Crear, Inspeccionar, Modificar y Eliminar)
 
 ```bash
-# 1. Crear un tópico dinámicamente (3 particiones, RF=2)
+# 1. Crear un tópico dinámicamente (3 particiones, RF=3)
 curl -k -X POST \
   -H "Authorization: Bearer $TOKEN" \
-  "$GATEWAY_URL/api/v1/kafka/topics?nombre=demo.eventos&particiones=3&replicas=2"
+  "$GATEWAY_URL/api/v1/kafka/topics?nombre=demo.eventos&particiones=3&replicas=3"
 
 # 2. Listar tópicos existentes
 curl -k -X GET \

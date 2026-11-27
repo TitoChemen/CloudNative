@@ -34,10 +34,10 @@ import java.util.Map;
 @Configuration
 public class KafkaConfig {
 
-    @Value("${spring.kafka.bootstrap-servers:kafka:29092,kafka-2:29093}")
+    @Value("${spring.kafka.bootstrap-servers:kafka:29092,kafka-2:29093,kafka-3:29094}")
     private String bootstrapServers;
 
-    @Value("${spring.kafka.streams.replication-factor:2}")
+    @Value("${spring.kafka.streams.replication-factor:3}")
     private int streamsReplicationFactor;
 
     private static final String TYPE_MAPPINGS =

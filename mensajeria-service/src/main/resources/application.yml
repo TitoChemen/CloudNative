@@ -47,6 +47,9 @@ spring:
 kafka:
   email:
     enabled: ${KAFKA_EMAIL_ENABLED:false}
+  bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:kafka:29092,kafka-2:29093,kafka-3:29094}
+    streams:
+      replication-factor: ${SPRING_KAFKA_STREAMS_REPLICATION_FACTOR:3}
 
 rabbitmq:
   retry:

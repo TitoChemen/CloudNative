@@ -28,7 +28,7 @@ spring:
     oauth2:
       resourceserver:
         jwt:
-          issuer-uri: https://login.microsoftonline.com/8680c901-cdee-41b9-b489-95b35c8ffaf0/v2.0
+          issuer-uri: https://login.microsoftonline.com/8680c901-cdee-41fb-b489-95b35c8ffaf0/v2.0
   flyway:
     enabled: true
     baseline-on-migrate: true
