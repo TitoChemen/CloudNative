@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS eventos_procesados (
+    evento_id VARCHAR(100) PRIMARY KEY,
+    tipo_evento VARCHAR(50) NOT NULL,
+    procesado_en TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
