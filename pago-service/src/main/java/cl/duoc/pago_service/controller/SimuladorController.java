@@ -68,8 +68,8 @@ public class SimuladorController {
     }
 
     @PostMapping("/dlt")
-    public ResponseEntity> simularKafkaDlt(
-            @RequestBody(required = false) Map<String, String> payload) {
+    public ResponseEntity<?> simularKafkaDlt(
+        @RequestBody(required = false) Map<String, String> payload) {
 
         String topico = (payload != null && payload.get("topico") != null)
                 ? payload.get("topico")
