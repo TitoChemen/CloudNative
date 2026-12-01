@@ -2,17 +2,29 @@ package cl.duoc.pago_service.controller;
 
 import cl.duoc.pago_service.dto.PedidoEventoDTO;
 import cl.duoc.pago_service.service.KafkaProducerService;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ResponseEntity;
+import org.springframework.kafka.core.DefaultKafkaProducerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @RestController
@@ -24,6 +36,78 @@ public class SimuladorController {
 
     @Autowired(required = false)
     private KafkaProducerService kafkaProducerService;
+
+    @Value("${spring.kafka.bootstrap-servers:kafka:29092}")
+    private String bootstrapServers;
+
+    private volatile DefaultKafkaProducerFactory<String, byte[]> rawProducerFactory;
+    private volatile KafkaTemplate<String, byte[]> rawDltKafkaTemplate;
+
+    private KafkaTemplate<String, byte[]> getRawDltKafkaTemplate() {
+        if (rawDltKafkaTemplate == null) {
+            synchronized (this) {
+                if (rawDltKafkaTemplate == null) {
+                    Map<String, Object> props = Map.of(
+                            ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers,
+                            ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                            ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class
+                    );
+                    rawProducerFactory = new DefaultKafkaProducerFactory<>(props);
+                    rawDltKafkaTemplate = new KafkaTemplate<>(rawProducerFactory);
+                }
+            }
+        }
+        return rawDltKafkaTemplate;
+    }
+
+    @PreDestroy
+    public void cerrarRawProducer() {
+        if (rawProducerFactory != null) {
+            rawProducerFactory.destroy();
+        }
+    }
+
+    @PostMapping("/dlt")
+    public ResponseEntity> simularKafkaDlt(
+            @RequestBody(required = false) Map<String, String> payload) {
+
+        String topico = (payload != null && payload.get("topico") != null)
+                ? payload.get("topico")
+                : "pedidos.eventos";
+
+        if (!List.of("pedidos.eventos", "auditoria.actividad").contains(topico)) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "estado", "ERROR",
+                    "mensaje", "Tópico no soportado para simulación DLT: " + topico
+            ));
+        }
+
+        String key = "poison-pill-" + (System.currentTimeMillis() % 100000);
+        byte[] bytesCorruptos = ("{\"evento_corrupto\": INVALID_JSON_" + System.currentTimeMillis())
+                .getBytes(StandardCharsets.UTF_8);
+
+        try {
+            RecordMetadata metadata = getRawDltKafkaTemplate()
+                    .send(topico, key, bytesCorruptos)
+                    .get(5, TimeUnit.SECONDS)
+                    .getRecordMetadata();
+
+            log.warn("[SIMULADOR] Poison pill inyectada en '{}' [partición={}, offset={}] -> será desviada a '{}.DLT'",
+                    topico, metadata.partition(), metadata.offset(), topico);
+
+            return ResponseEntity.ok(Map.of(
+                    "estado", "DLT",
+                    "mensaje", String.format("Poison pill enviada a %s (partición %d, offset %d) ➔ desviada a %s.DLT",
+                            topico, metadata.partition(), metadata.offset(), topico)
+            ));
+        } catch (Exception e) {
+            log.error("[SIMULADOR] Error inyectando poison pill en {}: {}", topico, e.getMessage());
+            return ResponseEntity.internalServerError().body(Map.of(
+                    "estado", "ERROR",
+                    "mensaje", "Error enviando poison pill a Kafka: " + e.getMessage()
+            ));
+        }
+    }
 
     @PostMapping("/evento")
     public Map<String, String> simularEvento(@RequestBody Map<String, String> payload) {

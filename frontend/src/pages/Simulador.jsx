@@ -52,6 +52,15 @@ export default function Simulador() {
       agregarLog('❌ FAIL', err.message);
     }
   };
+  // 4. Inyección de Poison Pill hacia Kafka Dead Letter Topic (.DLT)
+  const dispararDltKafka = async (topico) => {
+    try {
+      const data = await api.post('/api/pagos/simular/dlt', { topico });
+      agregarLog('💀 KAFKA DLT', data.mensaje || `Payload corrupto desviado a ${topico}.DLT`);
+    } catch (err) {
+      agregarLog('❌ ERROR DLT', err.message);
+    }
+  };
 
   return (
     <div style={{ maxWidth: '850px', margin: '40px auto', padding: '30px', fontFamily: 'system-ui, sans-serif', backgroundColor: '#1e1e2e', color: '#cdd6f4', borderRadius: '12px', boxShadow: '0 8px 24px rgba(0,0,0,0.3)' }}>
@@ -133,6 +142,23 @@ export default function Simulador() {
         </button>
         <button onClick={() => disparar('STOCK_AGOTADO')} style={{ padding: '12px', backgroundColor: '#eba0ac', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px' }}>
           🚨 Stock Agotado (productos.dlq + auditoria.actividad)
+        </button>
+      </div>
+      <h3 style={{ fontSize: '15px', color: '#f38ba8', borderBottom: '1px solid #45475a', paddingBottom: '6px', marginTop: '25px' }}>
+        💀 Kafka Dead Letter Topics (Inyección Poison Pill ➔ .DLT):
+      </h3>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', margin: '15px 0' }}>
+        <button
+          onClick={() => dispararDltKafka('pedidos.eventos')}
+          style={{ padding: '12px', backgroundColor: '#f38ba8', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px' }}
+        >
+          💀 Poison Pill Pedidos (pedidos.eventos ➔ .DLT)
+        </button>
+        <button
+          onClick={() => dispararDltKafka('auditoria.actividad')}
+          style={{ padding: '12px', backgroundColor: '#fab387', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '8px', cursor: 'pointer', fontSize: '13px' }}
+        >
+          💀 Poison Pill Auditoría (auditoria.actividad ➔ .DLT)
         </button>
       </div>
 
