@@ -318,3 +318,10 @@ curl -k -X GET -H "Authorization: Bearer $TOKEN" \
 
 curl -k -X GET -H "Authorization: Bearer $TOKEN" \
   "$GATEWAY_URL/api/mensajeria/analitica/dlt"
+
+  ## 8. Decisiones de diseño y limitaciones conocidas
+
+* **ZooKeeper único:** El entorno de laboratorio (instancia AWS EC2 con recursos acotados) ejecuta 1 nodo de ZooKeeper y 3 brokers de Kafka. Esto representa un punto único de falla en la coordinación del clúster; en un entorno productivo se recomienda un *ensemble* de 3 nodos (`ZOOKEEPER_SERVERS`) o migrar a modo KRaft. La tolerancia a fallos de los datos sí está garantizada mediante `ReplicationFactor=3` y `min.insync.replicas=2`.
+* **Control de acceso al administrador de Kafka:** Las rutas `/api/v1/kafka/**` y `/api/pagos/simular/**` exigen un token JWT válido emitido por Microsoft Entra ID. Dado que el *App Registration* es de un solo *tenant* (*single-tenant*), únicamente usuarios autenticados de la organización pueden obtener tokens válidos, evitando acoplar el despliegue a roles personalizados del directorio.
+* **Reaplicación de configuración de tópicos:** `KafkaAdmin` está configurado con `setModifyTopicConfigs(true)`. Al reiniciar `pago-service`, las propiedades declaradas en `KafkaConfig` (particiones, retención y política de limpieza) se reaplican sobre el clúster, por lo que cualquier ajuste realizado en caliente vía `PATCH /api/v1/kafka/topics/{nombre}/configs` es temporal hasta el siguiente reinicio del servicio.
+* **Idempotencia en el consumo de eventos:** `PedidoStockService` registra cada `eventoId` procesado en la tabla `eventos_procesados` (migración Flyway `V3`). De esta forma, ante reintentos de entrega (*at-least-once*) o rebalanceos de consumidores, un mismo pedido nunca descuenta inventario dos veces.
