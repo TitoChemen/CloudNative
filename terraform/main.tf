@@ -105,7 +105,7 @@ resource "aws_security_group" "microservicios_sg" {
   }
 }
 
-# Instancia EC2 protegida contra reemplazo accidental
+# Instancia EC2 protegida contra reemplazo o destrucción accidental
 resource "aws_instance" "app_server" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
@@ -148,7 +148,8 @@ resource "aws_instance" "app_server" {
               EOF
 
   lifecycle {
-    ignore_changes = [ami, instance_type, user_data]
+    prevent_destroy = true
+    ignore_changes  = [ami, instance_type, user_data]
   }
 
   tags = {
@@ -160,6 +161,10 @@ resource "aws_instance" "app_server" {
 resource "aws_eip" "app_eip" {
   instance = aws_instance.app_server.id
   domain   = "vpc"
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # ==========================================
@@ -179,7 +184,7 @@ resource "aws_apigatewayv2_authorizer" "entra" {
   identity_sources = ["$request.header.Authorization"]
 
   jwt_configuration {
-    issuer = "https://login.microsoftonline.com/8680c901-cdee-41fb-b489-95b35c8ffaf0/v2.0"
+    issuer = "https://sts.windows.net/8680c901-cdee-41fb-b489-95b35c8ffaf0/"
     audience = [
       "0a895358-1500-448a-982f-afc20822336c",
       "api://0a895358-1500-448a-982f-afc20822336c"
@@ -187,12 +192,26 @@ resource "aws_apigatewayv2_authorizer" "entra" {
   }
 }
 
+# Integración proxy genérica para rutas comodín /{proxy+}
 resource "aws_apigatewayv2_integration" "ec2_integration" {
   api_id             = aws_apigatewayv2_api.http_api.id
   integration_type   = "HTTP_PROXY"
   integration_uri    = "http://${aws_eip.app_eip.public_ip}:9000/{proxy}"
   integration_method = "ANY"
   connection_type    = "INTERNET"
+}
+
+# Integración con sobrescritura de path ($request.path) para rutas específicas
+resource "aws_apigatewayv2_integration" "ec2_path_integration" {
+  api_id             = aws_apigatewayv2_api.http_api.id
+  integration_type   = "HTTP_PROXY"
+  integration_uri    = "http://${aws_eip.app_eip.public_ip}:9000"
+  integration_method = "ANY"
+  connection_type    = "INTERNET"
+
+  request_parameters = {
+    "overwrite:path" = "$request.path"
+  }
 }
 
 # 1. Ruta por defecto PROTEGIDA con JWT
@@ -204,16 +223,22 @@ resource "aws_apigatewayv2_route" "default_route" {
   authorizer_id      = aws_apigatewayv2_authorizer.entra.id
 }
 
-# 2. Simulador PROTEGIDO con JWT
+# 2. Simulador PROTEGIDO con JWT + CORS preflight
 resource "aws_apigatewayv2_route" "simulador_protected" {
   api_id             = aws_apigatewayv2_api.http_api.id
   route_key          = "ANY /api/pagos/simular/{proxy+}"
-  target             = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target             = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
   authorization_type = "JWT"
   authorizer_id      = aws_apigatewayv2_authorizer.entra.id
 }
 
-# 3. Rutas PÚBLICAS (CORS preflight, productos, usuarios y pagos base)
+resource "aws_apigatewayv2_route" "simulador_options" {
+  api_id    = aws_apigatewayv2_api.http_api.id
+  route_key = "OPTIONS /api/pagos/simular/{proxy+}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
+}
+
+# 3. Rutas PÚBLICAS (CORS preflight global, productos, usuarios y pagos base)
 resource "aws_apigatewayv2_route" "cors_preflight" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "OPTIONS /{proxy+}"
@@ -223,43 +248,43 @@ resource "aws_apigatewayv2_route" "cors_preflight" {
 resource "aws_apigatewayv2_route" "public_productos_root" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/v1/productos"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_route" "public_productos_sub" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/v1/productos/{proxy+}"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_route" "public_usuario_root" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/v1/usuario"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_route" "public_usuario_sub" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/v1/usuario/{proxy+}"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_route" "public_usuarios_sub" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/v1/usuarios/{proxy+}"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_route" "public_pagos_root" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/pagos"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_route" "public_pagos_sub" {
   api_id    = aws_apigatewayv2_api.http_api.id
   route_key = "ANY /api/pagos/{proxy+}"
-  target    = "integrations/${aws_apigatewayv2_integration.ec2_integration.id}"
+  target    = "integrations/${aws_apigatewayv2_integration.ec2_path_integration.id}"
 }
 
 resource "aws_apigatewayv2_stage" "default_stage" {
