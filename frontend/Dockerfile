@@ -4,6 +4,8 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm install
 COPY . .
+ARG VITE_API_URL
+ENV VITE_API_URL=$VITE_API_URL
 RUN npm run build
 
 # Etapa 2: Servidor Nginx
@@ -15,9 +17,9 @@ RUN apk add --no-cache openssl && \
     openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
     -keyout /etc/nginx/ssl/nginx.key \
     -out /etc/nginx/ssl/nginx.crt \
-    -subj "/CN=107.23.150.144"
+    -subj "/CN=13.216.15.96"
 
-# Copiar configuración de Nginx sin variables rotas por echo
+# Copiar configuración de Nginx
 COPY default.conf /etc/nginx/conf.d/default.conf
 
 # Copiar build de React

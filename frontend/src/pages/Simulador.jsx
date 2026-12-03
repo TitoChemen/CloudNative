@@ -4,6 +4,9 @@ import api from '../services/api';
 export default function Simulador() {
   const [email, setEmail] = useState('offgdev@gmail.com');
   const [nombreNuevaCola, setNombreNuevaCola] = useState('');
+  const [nombreExchange, setNombreExchange] = useState('');
+  const [tipoExchange, setTipoExchange] = useState('direct');
+  const [routingKey, setRoutingKey] = useState('');
   const [logs, setLogs] = useState([]);
 
   const agregarLog = (badge, mensaje) => {
@@ -29,7 +32,7 @@ export default function Simulador() {
         nombreCola: nombreNuevaCola,
         durable: true
       });
-      agregarLog('🔨 AMQP ADMIN', data.mensaje);
+      agregarLog('🔨 AMQP COLA', data.mensaje);
     } catch (err) {
       if (err.message.includes('400')) {
         agregarLog('🛑 VALIDACIÓN 400', 'El nombre de la cola no puede estar vacío (@NotBlank)');
@@ -47,12 +50,63 @@ export default function Simulador() {
     }
     try {
       const data = await api.delete(`/api/v1/queues/${nombreNuevaCola}`);
-      agregarLog('🗑️ AMQP ADMIN', data.mensaje);
+      agregarLog('🗑️ AMQP COLA', data.mensaje);
     } catch (err) {
       agregarLog('❌ FAIL', err.message);
     }
   };
-  // 4. Inyección de Poison Pill hacia Kafka Dead Letter Topic (.DLT)
+
+  // 4. Crear Exchange Dinámico (direct / topic)
+  const crearExchangeDinamico = async () => {
+    try {
+      const data = await api.post('/api/v1/exchanges', {
+        nombreExchange,
+        tipo: tipoExchange,
+        durable: true
+      });
+      agregarLog('🔀 AMQP EXCHANGE', data.mensaje);
+    } catch (err) {
+      if (err.message.includes('400')) {
+        agregarLog('🛑 VALIDACIÓN 400', 'El nombre del exchange es obligatorio y válido');
+      } else {
+        agregarLog('❌ ERROR', err.message);
+      }
+    }
+  };
+
+  // 5. Eliminar Exchange Dinámico
+  const eliminarExchangeDinamico = async () => {
+    if (!nombreExchange) {
+      agregarLog('🛑 WARN', 'Escribe el nombre del exchange a eliminar');
+      return;
+    }
+    try {
+      const data = await api.delete(`/api/v1/exchanges/${nombreExchange}`);
+      agregarLog('🗑️ AMQP EXCHANGE', data.mensaje);
+    } catch (err) {
+      agregarLog('❌ FAIL', err.message);
+    }
+  };
+
+  // 6. Crear Binding (Cola + Exchange + Routing Key)
+  const crearBindingDinamico = async () => {
+    if (!nombreExchange || !nombreNuevaCola) {
+      agregarLog('🛑 WARN', 'Completa el nombre de la cola y del exchange para enlazar');
+      return;
+    }
+    try {
+      const data = await api.post('/api/v1/bindings', {
+        nombreCola: nombreNuevaCola,
+        nombreExchange,
+        routingKey
+      });
+      agregarLog('🔗 AMQP BINDING', data.mensaje);
+    } catch (err) {
+      agregarLog('❌ ERROR', err.message);
+    }
+  };
+
+  // 7. Inyección de Poison Pill hacia Kafka Dead Letter Topic (.DLT)
   const dispararDltKafka = async (topico) => {
     try {
       const data = await api.post('/api/pagos/simular/dlt', { topico });
@@ -67,20 +121,22 @@ export default function Simulador() {
       <h2 style={{ margin: '0 0 10px 0', color: '#89b4fa' }}>
         ⚡ Panel de Control RabbitMQ & Kafka EDA
       </h2>
-      <p style={{ color: '#a6adc8', fontSize: '14px' }}>Demostración asíncrona de eventos (RabbitMQ + Kafka) y gestión dinámica de colas (AmqpAdmin).</p>
+      <p style={{ color: '#a6adc8', fontSize: '14px' }}>Demostración asíncrona de eventos (RabbitMQ + Kafka) y administración completa del clúster (AmqpAdmin).</p>
       
-      {/* SECCIÓN 1: GESTIÓN DINÁMICA DE COLAS (REQUISITO 6, 7 Y 8 DE LA PAUTA) */}
+      {/* SECCIÓN 1: GESTIÓN DINÁMICA DE COLAS, EXCHANGES Y BINDINGS */}
       <div style={{ backgroundColor: '#181825', padding: '20px', borderRadius: '8px', marginBottom: '25px', border: '1px solid #45475a' }}>
         <h3 style={{ margin: '0 0 12px 0', color: '#cba6f7', fontSize: '16px' }}>
-          🛠️ Gestor Dinámico de Colas (AmqpAdmin REST API)
+          🛠️ Gestor Dinámico RabbitMQ (Colas, Exchanges & Bindings)
         </h3>
         <p style={{ fontSize: '12px', color: '#a6adc8', marginBottom: '12px' }}>
-          Permite crear y eliminar colas en el clúster en caliente evaluando la validación del DTO (@NotBlank).
+          Permite crear/eliminar colas y exchanges (direct/topic) en el clúster en caliente y enlazarlos mediante bindings.
         </p>
+
+        {/* Fila 1: Colas */}
         <div style={{ display: 'flex', gap: '10px' }}>
           <input 
             type="text" 
-            placeholder="Ej: cola-evaluacion-duoc" 
+            placeholder="Cola (ej: cola-evaluacion-duoc)" 
             value={nombreNuevaCola} 
             onChange={(e) => setNombreNuevaCola(e.target.value)} 
             style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #45475a', backgroundColor: '#313244', color: '#fff' }}
@@ -94,6 +150,51 @@ export default function Simulador() {
             onClick={eliminarColaDinamica} 
             style={{ padding: '10px 16px', backgroundColor: '#f38ba8', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
             🗑️ Eliminar Cola
+          </button>
+        </div>
+
+        {/* Fila 2: Exchanges */}
+        <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+          <input 
+            type="text" 
+            placeholder="Exchange (ej: exchange-evaluacion)" 
+            value={nombreExchange} 
+            onChange={(e) => setNombreExchange(e.target.value)} 
+            style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #45475a', backgroundColor: '#313244', color: '#fff' }}
+          />
+          <select
+            value={tipoExchange}
+            onChange={(e) => setTipoExchange(e.target.value)}
+            style={{ padding: '10px', borderRadius: '6px', border: '1px solid #45475a', backgroundColor: '#313244', color: '#fff' }}
+          >
+            <option value="direct">direct</option>
+            <option value="topic">topic</option>
+          </select>
+          <button 
+            onClick={crearExchangeDinamico} 
+            style={{ padding: '10px 14px', backgroundColor: '#89b4fa', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
+            ➕ Crear Exchange
+          </button>
+          <button 
+            onClick={eliminarExchangeDinamico} 
+            style={{ padding: '10px 14px', backgroundColor: '#f38ba8', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
+            🗑️ Eliminar Exchange
+          </button>
+        </div>
+
+        {/* Fila 3: Binding */}
+        <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+          <input 
+            type="text" 
+            placeholder="Routing Key (ej: orden.creada o orden.*)" 
+            value={routingKey} 
+            onChange={(e) => setRoutingKey(e.target.value)} 
+            style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #45475a', backgroundColor: '#313244', color: '#fff' }}
+          />
+          <button 
+            onClick={crearBindingDinamico} 
+            style={{ padding: '10px 16px', backgroundColor: '#a6e3a1', color: '#11111b', fontWeight: 'bold', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
+            🔗 Enlazar Cola + Exchange (Binding)
           </button>
         </div>
       </div>
@@ -144,6 +245,7 @@ export default function Simulador() {
           🚨 Stock Agotado (productos.dlq + auditoria.actividad)
         </button>
       </div>
+
       <h3 style={{ fontSize: '15px', color: '#f38ba8', borderBottom: '1px solid #45475a', paddingBottom: '6px', marginTop: '25px' }}>
         💀 Kafka Dead Letter Topics (Inyección Poison Pill ➔ .DLT):
       </h3>
