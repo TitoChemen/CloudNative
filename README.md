@@ -9,7 +9,7 @@ Plataforma de microservicios Cloud Native desplegada en **AWS EC2** mediante **D
 En Pedidos360, **Apache Kafka complementa a RabbitMQ sin reemplazarlo**:
 
 - **RabbitMQ (Clúster de 2 nodos):** Gestiona flujos de mensajería punto a punto / comandos transaccionales (notificaciones por correo en `mensajeria-service`) utilizando exchanges `direct` y `topic`, confirmación manual (`ACK/NACK`), reintentos con *backoff* y colas de cartas muertas (**DLQ**).
-- **Apache Kafka (Clúster de 3 brokers + Zookeeper):** Actúa como bus de eventos inmutables persistido en disco con alta disponibilidad (`RF=3`, `min.insync.replicas=2`) para desacoplar microservicios, habilitar el reprocesamiento histórico (*replay*) y ejecutar analítica en tiempo real mediante **Kafka Streams**.
+- **Apache Kafka (3 brokers + Zookeeper por 3 brokers + 3 ZooKeeper):** Actúa como bus de eventos inmutables persistido en disco con alta disponibilidad (`RF=3`, `min.insync.replicas=2`) para desacoplar microservicios, habilitar el reprocesamiento histórico (*replay*) y ejecutar analítica en tiempo real mediante **Kafka Streams**.
 - **Seguridad (OAuth 2.0 / OIDC):** El frontend autentica contra **Microsoft Entra ID** y obtiene un **JWT**, el cual es validado por el **API Gateway** y los *Resource Servers* antes de autorizar cualquier petición a los microservicios o a la API de administración de Kafka.
 
 ### Microservicios participantes en Kafka
@@ -319,8 +319,7 @@ curl -k -X GET -H "Authorization: Bearer $TOKEN" \
 curl -k -X GET -H "Authorization: Bearer $TOKEN" \
   "$GATEWAY_URL/api/mensajeria/analitica/dlt"
 
-  ## 8. Decisiones de diseño y limitaciones conocidas
-
+## 8. Decisiones de diseño y limitaciones conocidas
 * **ZooKeeper único:** El entorno de laboratorio (instancia AWS EC2 con recursos acotados) ejecuta 1 nodo de ZooKeeper y 3 brokers de Kafka. Esto representa un punto único de falla en la coordinación del clúster; en un entorno productivo se recomienda un *ensemble* de 3 nodos (`ZOOKEEPER_SERVERS`) o migrar a modo KRaft. La tolerancia a fallos de los datos sí está garantizada mediante `ReplicationFactor=3` y `min.insync.replicas=2`.
 * **Control de acceso al administrador de Kafka:** Las rutas `/api/v1/kafka/**` y `/api/pagos/simular/**` exigen un token JWT válido emitido por Microsoft Entra ID. Dado que el *App Registration* es de un solo *tenant* (*single-tenant*), únicamente usuarios autenticados de la organización pueden obtener tokens válidos, evitando acoplar el despliegue a roles personalizados del directorio.
 * **Reaplicación de configuración de tópicos:** `KafkaAdmin` está configurado con `setModifyTopicConfigs(true)`. Al reiniciar `pago-service`, las propiedades declaradas en `KafkaConfig` (particiones, retención y política de limpieza) se reaplican sobre el clúster, por lo que cualquier ajuste realizado en caliente vía `PATCH /api/v1/kafka/topics/{nombre}/configs` es temporal hasta el siguiente reinicio del servicio.
